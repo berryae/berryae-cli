@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { BerryAeClient, VideoItem } from '../api.js';
 import { CliError, EXIT_AUTH, EXIT_ERROR, EXIT_QUOTA, EXIT_USAGE } from '../errors.js';
 import { formatBytes, printJson, renderTable, StyleHelpers } from '../output.js';
+import { createSpinner, withSpinner } from '../spinner.js';
 import { CLI_USER_AGENT } from '../version.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,6 +22,7 @@ export interface DownloadCommandOptions {
   skipExisting: boolean;
   overwrite: boolean;
   json: boolean;
+  noColor?: boolean;
   style: StyleHelpers;
 }
 
@@ -216,12 +218,17 @@ export async function runDownload(
 
   // --dry-run: Strictly read-only (ZERO POST /api/v1/download calls, ZERO credits spent)
   if (opts.dryRun) {
-    const [metaMap, me] = await Promise.all([
-      resolveVideoMetadataBatch(client, uniqueInputs),
-      client.apiKey
-        ? client.getMe().catch(() => null)
-        : Promise.resolve(null),
-    ]);
+    const [metaMap, me] = await withSpinner(
+      `Inspecting ${uniqueInputs.length} clip(s)...`,
+      () =>
+        Promise.all([
+          resolveVideoMetadataBatch(client, uniqueInputs),
+          client.apiKey
+            ? client.getMe().catch(() => null)
+            : Promise.resolve(null),
+        ]),
+      { suppress: opts.json, noColor: opts.noColor }
+    );
 
     const items = uniqueInputs.map((input) => {
       const video = metaMap.get(input);
@@ -314,142 +321,159 @@ export async function runDownload(
 
   await fs.mkdir(outDirAbs, { recursive: true });
 
-  // Pre-resolve metadata when --skip-existing is requested or non-UUIDs need stem/UUID mapping
-  const preMeta =
-    opts.skipExisting || uniqueInputs.some((id) => !UUID_REGEX.test(id))
-      ? await resolveVideoMetadataBatch(client, uniqueInputs)
-      : new Map<string, VideoItem>();
+  const spinner = createSpinner(
+    `Preparing ${uniqueInputs.length} clip(s)...`,
+    { suppress: opts.json, noColor: opts.noColor }
+  );
 
   const results: DownloadResultEntry[] = new Array(uniqueInputs.length);
-  let nextIndex = 0;
 
-  const processOne = async (idx: number): Promise<void> => {
-    const input = uniqueInputs[idx]!;
-    try {
-      let videoId = input;
-      let knownStem: string | null = preMeta.get(input)?.canonical_stem ?? null;
+  try {
+    // Pre-resolve metadata when --skip-existing is requested or non-UUIDs need stem/UUID mapping
+    const preMeta =
+      opts.skipExisting || uniqueInputs.some((id) => !UUID_REGEX.test(id))
+        ? await resolveVideoMetadataBatch(client, uniqueInputs)
+        : new Map<string, VideoItem>();
 
-      if (!UUID_REGEX.test(input)) {
-        const meta = preMeta.get(input);
-        if (!meta) {
-          const detail = await client.getVideoById(input);
-          videoId = detail.video.id;
-          knownStem = detail.video.canonical_stem;
-        } else {
-          videoId = meta.id;
+    let nextIndex = 0;
+    let completedCount = 0;
+    spinner.update(`Downloading clip 1/${uniqueInputs.length}...`);
+
+    const processOne = async (idx: number): Promise<void> => {
+      const input = uniqueInputs[idx]!;
+      try {
+        let videoId = input;
+        let knownStem: string | null = preMeta.get(input)?.canonical_stem ?? null;
+
+        if (!UUID_REGEX.test(input)) {
+          const meta = preMeta.get(input);
+          if (!meta) {
+            const detail = await client.getVideoById(input);
+            videoId = detail.video.id;
+            knownStem = detail.video.canonical_stem;
+          } else {
+            videoId = meta.id;
+          }
         }
-      }
 
-      // Skip before calling POST /api/v1/download when --skip-existing is enabled and files exist
-      if (opts.skipExisting && !opts.overwrite && knownStem) {
-        const safeKnownStem = sanitizeOutputStem(knownStem);
-        const mp4Target = resolveSafeOutputPath(outDirAbs, `${safeKnownStem}.mp4`);
-        const jsonTarget = resolveSafeOutputPath(outDirAbs, `${safeKnownStem}.json`);
-        const needMp4 = format === 'mp4' || format === 'both';
-        const needJson = format === 'json' || format === 'both';
-        const mp4Ready = !needMp4 || (await fileExists(mp4Target));
-        const jsonReady = !needJson || (await fileExists(jsonTarget));
+        // Skip before calling POST /api/v1/download when --skip-existing is enabled and files exist
+        if (opts.skipExisting && !opts.overwrite && knownStem) {
+          const safeKnownStem = sanitizeOutputStem(knownStem);
+          const mp4Target = resolveSafeOutputPath(outDirAbs, `${safeKnownStem}.mp4`);
+          const jsonTarget = resolveSafeOutputPath(outDirAbs, `${safeKnownStem}.json`);
+          const needMp4 = format === 'mp4' || format === 'both';
+          const needJson = format === 'json' || format === 'both';
+          const mp4Ready = !needMp4 || (await fileExists(mp4Target));
+          const jsonReady = !needJson || (await fileExists(jsonTarget));
 
-        if (mp4Ready && jsonReady) {
-          const existingFiles: string[] = [];
-          if (needMp4) existingFiles.push(mp4Target);
-          if (needJson) existingFiles.push(jsonTarget);
-          results[idx] = {
-            input,
-            video_id: videoId,
-            canonical_stem: safeKnownStem,
-            status: 'skipped',
-            files: existingFiles,
-          };
-          return;
+          if (mp4Ready && jsonReady) {
+            const existingFiles: string[] = [];
+            if (needMp4) existingFiles.push(mp4Target);
+            if (needJson) existingFiles.push(jsonTarget);
+            results[idx] = {
+              input,
+              video_id: videoId,
+              canonical_stem: safeKnownStem,
+              status: 'skipped',
+              files: existingFiles,
+            };
+            return;
+          }
         }
-      }
 
-      // Just-in-time signing right before streaming so 60s R2 signed URLs never expire in queue
-      const dl = await client.requestDownload(videoId, format);
-      const safeStem = sanitizeOutputStem(dl.canonical_stem);
-      const writtenFiles: string[] = [];
+        // Just-in-time signing right before streaming so 60s R2 signed URLs never expire in queue
+        const dl = await client.requestDownload(videoId, format);
+        const safeStem = sanitizeOutputStem(dl.canonical_stem);
+        const writtenFiles: string[] = [];
 
-      if (format === 'mp4' || format === 'both') {
-        if (!dl.mp4_url) {
-          throw new CliError('API response did not include mp4_url.', {
-            exitCode: EXIT_ERROR,
-            errorCode: 'MISSING_MP4_URL',
-          });
-        }
-        const mp4Path = resolveSafeOutputPath(outDirAbs, `${safeStem}.mp4`);
-        if (opts.skipExisting && !opts.overwrite && (await fileExists(mp4Path))) {
-          // already exists
-        } else {
-          await atomicStreamToFile(dl.mp4_url, mp4Path);
-        }
-        writtenFiles.push(mp4Path);
-      }
-
-      if (format === 'json' || format === 'both') {
-        const jsonPath = resolveSafeOutputPath(outDirAbs, `${safeStem}.json`);
-        if (opts.skipExisting && !opts.overwrite && (await fileExists(jsonPath))) {
-          // already exists
-        } else if (dl.sidecar_metadata) {
-          // Write inline berryae.sidecar.v1 directly (zero extra HTTP call)
-          await atomicWriteJson(jsonPath, dl.sidecar_metadata);
-        } else if (dl.json_url) {
-          const sidecarRes = await fetch(dl.json_url, {
-            headers: { 'User-Agent': CLI_USER_AGENT },
-            signal: AbortSignal.timeout(30_000),
-          });
-          if (!sidecarRes.ok) {
-            throw new CliError(`Failed to fetch sidecar JSON (HTTP ${sidecarRes.status}).`, {
+        if (format === 'mp4' || format === 'both') {
+          if (!dl.mp4_url) {
+            throw new CliError('API response did not include mp4_url.', {
               exitCode: EXIT_ERROR,
-              errorCode: 'SIDECAR_FETCH_FAILED',
-              status: sidecarRes.status,
+              errorCode: 'MISSING_MP4_URL',
             });
           }
-          const sidecarJson = await sidecarRes.json();
-          await atomicWriteJson(jsonPath, sidecarJson);
+          const mp4Path = resolveSafeOutputPath(outDirAbs, `${safeStem}.mp4`);
+          if (opts.skipExisting && !opts.overwrite && (await fileExists(mp4Path))) {
+            // already exists
+          } else {
+            await atomicStreamToFile(dl.mp4_url, mp4Path);
+          }
+          writtenFiles.push(mp4Path);
         }
-        writtenFiles.push(jsonPath);
-      }
 
-      results[idx] = {
-        input,
-        video_id: dl.video_id,
-        canonical_stem: safeStem,
-        status: 'downloaded',
-        files: writtenFiles,
-        reused_lease: dl.reused_lease,
-        remaining_credits: dl.remaining_credits,
-      };
-    } catch (err: unknown) {
-      const cliErr =
-        err instanceof CliError
-          ? err
-          : new CliError(err instanceof Error ? err.message : 'Download failed', {
-              exitCode: EXIT_ERROR,
-              errorCode: 'DOWNLOAD_FAILED',
+        if (format === 'json' || format === 'both') {
+          const jsonPath = resolveSafeOutputPath(outDirAbs, `${safeStem}.json`);
+          if (opts.skipExisting && !opts.overwrite && (await fileExists(jsonPath))) {
+            // already exists
+          } else if (dl.sidecar_metadata) {
+            // Write inline berryae.sidecar.v1 directly (zero extra HTTP call)
+            await atomicWriteJson(jsonPath, dl.sidecar_metadata);
+          } else if (dl.json_url) {
+            const sidecarRes = await fetch(dl.json_url, {
+              headers: { 'User-Agent': CLI_USER_AGENT },
+              signal: AbortSignal.timeout(30_000),
             });
-      results[idx] = {
-        input,
-        video_id: UUID_REGEX.test(input) ? input : null,
-        canonical_stem: null,
-        status: 'failed',
-        files: [],
-        error_code: cliErr.errorCode,
-        message: cliErr.message,
-        exit_code: cliErr.exitCode,
-      };
-    }
-  };
+            if (!sidecarRes.ok) {
+              throw new CliError(`Failed to fetch sidecar JSON (HTTP ${sidecarRes.status}).`, {
+                exitCode: EXIT_ERROR,
+                errorCode: 'SIDECAR_FETCH_FAILED',
+                status: sidecarRes.status,
+              });
+            }
+            const sidecarJson = await sidecarRes.json();
+            await atomicWriteJson(jsonPath, sidecarJson);
+          }
+          writtenFiles.push(jsonPath);
+        }
 
-  const workerCount = Math.min(opts.concurrency, uniqueInputs.length);
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (true) {
-      const idx = nextIndex++;
-      if (idx >= uniqueInputs.length) break;
-      await processOne(idx);
-    }
-  });
-  await Promise.all(workers);
+        results[idx] = {
+          input,
+          video_id: dl.video_id,
+          canonical_stem: safeStem,
+          status: 'downloaded',
+          files: writtenFiles,
+          reused_lease: dl.reused_lease,
+          remaining_credits: dl.remaining_credits,
+        };
+      } catch (err: unknown) {
+        const cliErr =
+          err instanceof CliError
+            ? err
+            : new CliError(err instanceof Error ? err.message : 'Download failed', {
+                exitCode: EXIT_ERROR,
+                errorCode: 'DOWNLOAD_FAILED',
+              });
+        results[idx] = {
+          input,
+          video_id: UUID_REGEX.test(input) ? input : null,
+          canonical_stem: null,
+          status: 'failed',
+          files: [],
+          error_code: cliErr.errorCode,
+          message: cliErr.message,
+          exit_code: cliErr.exitCode,
+        };
+      } finally {
+        completedCount += 1;
+        if (completedCount < uniqueInputs.length) {
+          spinner.update(`Downloading clip ${completedCount + 1}/${uniqueInputs.length}...`);
+        }
+      }
+    };
+
+    const workerCount = Math.min(opts.concurrency, uniqueInputs.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const idx = nextIndex++;
+        if (idx >= uniqueInputs.length) break;
+        await processOne(idx);
+      }
+    });
+    await Promise.all(workers);
+  } finally {
+    spinner.stop();
+  }
 
   const downloadedCount = results.filter((r) => r.status === 'downloaded').length;
   const skippedCount = results.filter((r) => r.status === 'skipped').length;

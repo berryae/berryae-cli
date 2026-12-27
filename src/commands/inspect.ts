@@ -1,6 +1,7 @@
 import { BerryAeClient } from '../api.js';
 import { CliError, EXIT_USAGE } from '../errors.js';
 import { formatBytes, printJson, StyleHelpers } from '../output.js';
+import { withSpinner } from '../spinner.js';
 
 export async function runInspect(
   client: BerryAeClient,
@@ -8,6 +9,7 @@ export async function runInspect(
     id?: string;
     sidecar: boolean;
     json: boolean;
+    noColor?: boolean;
     style: StyleHelpers;
   }
 ): Promise<void> {
@@ -19,7 +21,10 @@ export async function runInspect(
     });
   }
 
-  const res = await client.getVideoById(cleanId);
+  const res = await withSpinner('Inspecting clip...', () => client.getVideoById(cleanId), {
+    suppress: opts.json || opts.sidecar,
+    noColor: opts.noColor,
+  });
 
   if (opts.sidecar) {
     printJson(res.sidecar_metadata);

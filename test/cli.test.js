@@ -492,4 +492,50 @@ describe('@berryae/cli integration suite', () => {
     );
     assert.equal(rateErr.code, 4);
   });
+
+  test('version 0.1.1 and spinner stays 100% silent in non-TTY, --json, and --ids-only modes', async () => {
+    const homeDir = path.join(tmpRoot, 'home5');
+    await fs.mkdir(homeDir, { recursive: true });
+
+    // 1. CLI version reports 0.1.1
+    const verText = await runCli(['--version'], { env: { HOME: homeDir } });
+    assert.equal(verText.code, 0);
+    assert.equal(verText.stdout.trim(), '0.1.1');
+    assert.equal(verText.stderr, '');
+
+    const verJson = await runCli(['--version', '--json'], { env: { HOME: homeDir } });
+    assert.equal(verJson.code, 0);
+    assert.deepEqual(JSON.parse(verJson.stdout), { name: '@berryae/cli', version: '0.1.1' });
+    assert.equal(verJson.stderr, '');
+
+    // 2. Non-TTY human, --json, and --ids-only commands emit 0 bytes on stderr (no spinner pollution)
+    const cases = [
+      ['categories', '--base-url', baseUrl],
+      ['categories', '--base-url', baseUrl, '--json'],
+      ['search', 'gold', '--base-url', baseUrl],
+      ['search', 'gold', '--base-url', baseUrl, '--json'],
+      ['search', 'gold', '--base-url', baseUrl, '--ids-only'],
+      ['inspect', 'clip_001', '--base-url', baseUrl],
+      ['inspect', 'clip_001', '--sidecar', '--base-url', baseUrl],
+      ['whoami', '--base-url', baseUrl],
+      ['download', UUID_1, '--dry-run', '--base-url', baseUrl],
+    ];
+    for (const args of cases) {
+      const res = await runCli(args, {
+        env: { HOME: homeDir, BERRYAE_API_KEY: VALID_KEY_ENV },
+      });
+      assert.equal(res.code, 0, `Expected exit 0 for ${args.join(' ')}: ${res.stderr}`);
+      assert.equal(res.stderr, '', `Expected 0 stderr bytes for ${args.join(' ')}`);
+    }
+
+    // 3. Direct unit checks for shouldEnableSpinner guards
+    const spinnerMod = await import('../dist/spinner.js');
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: true, env: {} }), true);
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: false, env: {} }), false);
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: true, suppress: true, env: {} }), false);
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: true, noColor: true, env: {} }), false);
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: true, env: { NO_COLOR: '1' } }), false);
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: true, env: { CI: 'true' } }), false);
+    assert.equal(spinnerMod.shouldEnableSpinner({ isTTY: true, env: { CI: '1' } }), false);
+  });
 });

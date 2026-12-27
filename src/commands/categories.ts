@@ -1,15 +1,20 @@
 import { BerryAeClient } from '../api.js';
 import { printJson, renderTable, StyleHelpers } from '../output.js';
+import { withSpinner } from '../spinner.js';
 
 export async function runCategories(
   client: BerryAeClient,
   opts: {
     canonical: boolean;
     json: boolean;
+    noColor?: boolean;
     style: StyleHelpers;
   }
 ): Promise<void> {
-  const data = await client.getCategories();
+  const data = await withSpinner('Fetching categories...', () => client.getCategories(), {
+    suppress: opts.json,
+    noColor: opts.noColor,
+  });
 
   if (opts.json) {
     printJson(data);

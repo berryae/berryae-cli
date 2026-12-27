@@ -1,6 +1,6 @@
 {
   "name": "@berryae/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Official CLI for BerryAE — search, inspect, and download commercial AI stock videos and berryae.sidecar.v1 JSON metadata.",
   "license": "MIT",
   "type": "module",

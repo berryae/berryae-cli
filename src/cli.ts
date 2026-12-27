@@ -182,7 +182,8 @@ async function main(): Promise<number> {
       return EXIT_OK;
     }
 
-    const style = createStyler(Boolean(v['no-color']));
+    const noColor = Boolean(v['no-color']);
+    const style = createStyler(noColor);
     const baseUrl = await resolveBaseUrl(v['base-url']);
 
     if (cmd === 'auth') {
@@ -191,7 +192,7 @@ async function main(): Promise<number> {
         process.stdout.write(COMMAND_HELP.auth!);
         return EXIT_OK;
       }
-      const authCtx = { baseUrl, json: jsonMode, style };
+      const authCtx = { baseUrl, json: jsonMode, noColor, style };
       if (sub === 'login') {
         await runAuthLogin(
           {
@@ -221,7 +222,7 @@ async function main(): Promise<number> {
     const client = new BerryAeClient(baseUrl, auth.apiKey);
 
     if (cmd === 'whoami' || cmd === 'quota' || cmd === 'status') {
-      await runWhoami(client, { json: jsonMode, style });
+      await runWhoami(client, { json: jsonMode, noColor, style });
       return EXIT_OK;
     }
 
@@ -229,6 +230,7 @@ async function main(): Promise<number> {
       await runCategories(client, {
         canonical: Boolean(v.canonical),
         json: jsonMode,
+        noColor,
         style,
       });
       return EXIT_OK;
@@ -251,6 +253,7 @@ async function main(): Promise<number> {
         offset: v.offset,
         idsOnly: Boolean(v['ids-only']),
         json: jsonMode,
+        noColor,
         style,
       });
       return EXIT_OK;
@@ -261,6 +264,7 @@ async function main(): Promise<number> {
         id: pos[1],
         sidecar: Boolean(v.sidecar),
         json: jsonMode,
+        noColor,
         style,
       });
       return EXIT_OK;
@@ -277,6 +281,7 @@ async function main(): Promise<number> {
         skipExisting: Boolean(v['skip-existing']),
         overwrite: Boolean(v.overwrite),
         json: jsonMode,
+        noColor,
         style,
       });
     }

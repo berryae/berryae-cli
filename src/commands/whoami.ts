@@ -1,11 +1,15 @@
 import { BerryAeClient } from '../api.js';
 import { formatDateShort, formatTierLabel, printJson, StyleHelpers } from '../output.js';
+import { withSpinner } from '../spinner.js';
 
 export async function runWhoami(
   client: BerryAeClient,
-  opts: { json: boolean; style: StyleHelpers }
+  opts: { json: boolean; noColor?: boolean; style: StyleHelpers }
 ): Promise<void> {
-  const me = await client.getMe();
+  const me = await withSpinner('Checking account...', () => client.getMe(), {
+    suppress: opts.json,
+    noColor: opts.noColor,
+  });
 
   if (opts.json) {
     printJson(me);

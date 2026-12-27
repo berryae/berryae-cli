@@ -8,10 +8,12 @@ import {
 } from '../config.js';
 import { CliError, EXIT_AUTH, EXIT_USAGE } from '../errors.js';
 import { formatDateShort, formatTierLabel, printJson, StyleHelpers } from '../output.js';
+import { withSpinner } from '../spinner.js';
 
 export interface AuthCommandContext {
   baseUrl: string;
   json: boolean;
+  noColor?: boolean;
   style: StyleHelpers;
 }
 
@@ -52,7 +54,7 @@ async function promptMaskedKey(): Promise<string> {
       }
     };
 
-    process.stderr.write('Enter BerryAE API key (berryae_live_...): ');
+    process.stderr.write('Enter BerryAE API key (input hidden): ');
     muted = true;
     rl.question('', (answer) => {
       muted = false;
@@ -102,7 +104,10 @@ export async function runAuthLogin(
   let verifiedMe: Awaited<ReturnType<BerryAeClient['getMe']>> | null = null;
   if (!opts.noVerify) {
     const client = new BerryAeClient(ctx.baseUrl, rawKey);
-    verifiedMe = await client.getMe();
+    verifiedMe = await withSpinner('Verifying API key...', () => client.getMe(), {
+      suppress: ctx.json,
+      noColor: ctx.noColor,
+    });
   }
 
   const configPath = await saveStoredApiKey(rawKey);
@@ -147,7 +152,10 @@ export async function runAuthStatus(ctx: AuthCommandContext): Promise<void> {
   if (auth.apiKey) {
     try {
       const client = new BerryAeClient(ctx.baseUrl, auth.apiKey);
-      liveStatus = await client.getMe();
+      liveStatus = await withSpinner('Checking account...', () => client.getMe(), {
+        suppress: ctx.json,
+        noColor: ctx.noColor,
+      });
     } catch (err: unknown) {
       if (err instanceof CliError) {
         verifyError = {

@@ -1,6 +1,7 @@
 import { BerryAeClient, SearchVideosParams } from '../api.js';
 import { CliError, EXIT_USAGE } from '../errors.js';
 import { printJson, renderTable, StyleHelpers, truncate } from '../output.js';
+import { withSpinner } from '../spinner.js';
 
 export interface SearchCommandOptions {
   query?: string;
@@ -17,6 +18,7 @@ export interface SearchCommandOptions {
   offset?: string;
   idsOnly?: boolean;
   json: boolean;
+  noColor?: boolean;
   style: StyleHelpers;
 }
 
@@ -100,7 +102,10 @@ export async function runSearch(
     params.offset = n;
   }
 
-  const res = await client.searchVideos(params);
+  const res = await withSpinner('Searching BerryAE...', () => client.searchVideos(params), {
+    suppress: opts.json || Boolean(opts.idsOnly),
+    noColor: opts.noColor,
+  });
 
   if (opts.idsOnly) {
     for (const v of res.videos) {
