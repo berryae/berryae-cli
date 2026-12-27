@@ -1,0 +1,49 @@
+{
+  "name": "@berryae/cli",
+  "version": "0.1.0",
+  "description": "Official CLI for BerryAE — search, inspect, and download commercial AI stock videos and berryae.sidecar.v1 JSON metadata.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "berryae": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/berryae/berryae-cli.git"
+  },
+  "homepage": "https://berryae.com/docs",
+  "bugs": {
+    "url": "https://github.com/berryae/berryae-cli/issues"
+  },
+  "keywords": [
+    "berryae",
+    "ai-video",
+    "stock-video",
+    "cli",
+    "video-automation",
+    "sidecar",
+    "ai-agents",
+    "media"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.js",
+    "prepublishOnly": "npm run typecheck && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
